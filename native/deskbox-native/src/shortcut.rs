@@ -819,7 +819,11 @@ pub(crate) unsafe fn write_shortcut(
         })();
         if let Err(error) = save {
             result.save_hresult = error.code().0;
-            return finish_write(result, DESKBOX_NATIVE_STATUS_OPERATION_FAILED, error.code().0);
+            return finish_write(
+                result,
+                DESKBOX_NATIVE_STATUS_OPERATION_FAILED,
+                error.code().0,
+            );
         }
         result.save_hresult = DESKBOX_NATIVE_S_OK;
         return finish_write(result, DESKBOX_NATIVE_STATUS_OK, DESKBOX_NATIVE_S_OK);

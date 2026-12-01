@@ -27,19 +27,25 @@ internal sealed class DesktopFileMemberships(SettingsService settings, (string U
             FileService.IsPathUnderDirectory(path, member.Path) && Directory.Exists(member.Path) &&
             FileService.TryIsPathUnderDirectoryResolved(path, member.Path, out bool inside) && inside)?.Path;
 
-    private IEnumerable<WidgetConfig> Widgets => settings.Settings.Widgets.Where(w =>
-        w.WidgetKind == WidgetKind.File && !settings.Settings.DeletedWidgetIds.Contains(w.Id));
+    internal IEnumerable<WidgetConfig> ActiveFileWidgets
+    {
+        get
+        {
+            var layout = settings.Settings.WidgetLayout;
+            return layout.Widgets.Where(w => w.WidgetKind == WidgetKind.File && !layout.DeletedWidgetIds.Contains(w.Id));
+        }
+    }
 
     internal bool IsGrouped(string path)
     {
-        lock (_lock) return Widgets.Any(widget => Find(widget, path) is not null);
+        lock (_lock) return ActiveFileWidgets.Any(widget => Find(widget, path) is not null);
     }
 
     internal DesktopMembershipChange? Plan(string path, string? toId)
     {
         lock (_lock)
         {
-            var previous = Widgets.FirstOrDefault(w => Find(w, path) is not null);
+            var previous = ActiveFileWidgets.FirstOrDefault(w => Find(w, path) is not null);
             if (previous?.Id == toId) return null;
             return new(previous?.Id, previous is null ? null : Find(previous, path)?.Token,
                 toId, toId is null ? null : Guid.NewGuid().ToString("N"));
@@ -56,12 +62,12 @@ internal sealed class DesktopFileMemberships(SettingsService settings, (string U
         if (!IsDesktopPath(path)) return false;
         lock (_lock)
         {
-            var owner = Widgets.FirstOrDefault(w => Find(w, path) is not null ||
+            var owner = ActiveFileWidgets.FirstOrDefault(w => Find(w, path) is not null ||
                 (token is not null && w.DesktopFiles?.Any(member => member.Token == token) == true));
             var current = owner?.DesktopFiles?.Find(member => member.Token == token || Same(member.Path, path));
             if (owner?.Id == to && current?.Token == nextToken) return true;
             if (owner?.Id != from || current?.Token != token) return false;
-            var target = to is null ? null : Widgets.FirstOrDefault(w => w.Id == to);
+            var target = to is null ? null : ActiveFileWidgets.FirstOrDefault(w => w.Id == to);
             if (to is not null && (target is null || string.IsNullOrEmpty(nextToken))) return false;
             if (current is not null) path = current.Path;
             if (owner is not null)

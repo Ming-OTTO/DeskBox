@@ -82,8 +82,7 @@ internal sealed class DesktopGridShortcuts
         try
         {
             // 布局在 UI 线程取快照；文件系统和 Shell 操作在后台串行执行。
-            var widgets = settings.Settings.Widgets.Where(w => w.WidgetKind == WidgetKind.File &&
-                !settings.Settings.DeletedWidgetIds.Contains(w.Id)).ToArray();
+            var widgets = settings.DesktopFiles.ActiveFileWidgets.ToArray();
             var members = widgets.SelectMany(w => w.DesktopFiles ?? []).ToArray();
             var grids = widgets.Where(w => _selected.Contains(w.Id) && Path.IsPathFullyQualified(w.MappedFolderPath ?? ""))
                 .Select(w => new Grid(w.Id, Path.TrimEndingDirectorySeparator(w.MappedFolderPath!), w.FollowsDefaultStoragePath)).ToArray();
@@ -210,7 +209,7 @@ internal sealed class DesktopGridShortcuts
                 ShortcutHelper.CreateShellNamespaceShortcut(staging, source, Description(id, source));
                 if (ReadEntry(staging) is not { } saved || !Names.Equals(saved.Id, id) || !Names.Equals(saved.Source, source))
                     throw new IOException("Shell did not preserve the original grid item.");
-                File.Move(staging, destination, overwrite: false);
+                StorageMigrationNativeMethods.PublishCopy(staging, destination);
                 published[destination] = Description(id, source);
                 changed = true;
             }
@@ -218,7 +217,16 @@ internal sealed class DesktopGridShortcuts
             {
                 App.Log($"[DesktopGridShortcuts] Could not publish '{source}': {error.Message}");
             }
-            finally { if (File.Exists(staging)) File.Delete(staging); }
+            finally
+            {
+                // 发布失败时只清理仍带本次标记的临时入口，保留可能被用户替换的文件。
+                if (File.Exists(staging) && FileService.TryCaptureSourceIdentity(staging) is { } identity)
+                {
+                    ShortcutHelper.InvalidateStoredMetadataCache(staging);
+                    if (ReadEntry(staging) == new Entry(id, source))
+                        FileService.TryDeleteFileByIdentity(staging, identity);
+                }
+            }
         }
         if (changed) Win32Helper.NotifyShellDirectoryUpdated(_desktop);
         return published;

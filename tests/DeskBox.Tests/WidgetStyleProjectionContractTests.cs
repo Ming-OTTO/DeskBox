@@ -92,6 +92,7 @@ public sealed class WidgetStyleProjectionContractTests
         "lastUserPlacementUtc", "lastUserPlacementTopologyKey",
         // file bindings + item payloads
         "mappedFolderPath", "followsDefaultStoragePath", "managedFolderName",
+        "desktopFiles", // 原路径与文件身份属于本机布局，不参与样式同步。
         "items", "fileAddedAtByPath", "fileAddedAtTrackingInitialized",
         // visibility + lock state
         "isVisible", "isDisabled", "isPositionLocked", "isSizeLocked",
