@@ -38,7 +38,12 @@ public sealed class DesktopOrganizationPlanner
         categoryDisplayNameResolver ??= categoryId => categoryId;
         var targets = new Dictionary<string, MutableTarget>(StringComparer.Ordinal);
         var pendingByCategory = new Dictionary<string, List<DesktopOrganizationFileSnapshot>>(StringComparer.Ordinal);
-        var selectedItems = scan.Items.Select(item =>
+        // 原件仍会被桌面扫描器看见，已分组的路径不应再占用预览的本批额度。
+        var grouped = widgets.Where(widget => widget.WidgetKind == WidgetKind.File)
+            .SelectMany(widget => widget.DesktopFiles ?? []).Select(member => member.Path)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ungrouped = scan.Items.Where(item => !grouped.Contains(item.SourcePath)).ToList();
+        var selectedItems = ungrouped.Select(item =>
             (item.SourceScope == DesktopOrganizationSourceScope.Public ? includePublicDesktop : includePersonalDesktop)
                 ? item
                 : item with { ExclusionReason = DesktopOrganizationExclusionReason.SourceNotSelected }).ToList();
@@ -120,7 +125,7 @@ public sealed class DesktopOrganizationPlanner
             PublicDesktopUnavailable = scan.PublicDesktopUnavailable,
             IncludePersonalDesktop = includePersonalDesktop,
             IncludePublicDesktop = includePublicDesktop,
-            SourceItems = scan.Items.ToList(),
+            SourceItems = ungrouped,
             StorageRootPath = normalizedRoot,
             Targets = targets.Values
                 .Select(target => target.ToPlan())

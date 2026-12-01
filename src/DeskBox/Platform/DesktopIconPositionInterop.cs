@@ -1550,16 +1550,6 @@ internal static unsafe partial class DesktopIconPositionInterop
                 return handledPaths;
             }
 
-            nint* fvVtbl = *(nint**)handles.FolderView;
-            // IFolderView::SelectAndPositionItems sits at slot 16.
-            var selectAndPosition = (delegate* unmanaged[Stdcall]<
-                nint,
-                uint,
-                nint*,
-                NativePoint*,
-                uint,
-                int>)fvVtbl[16];
-
             long deadlineTick = Environment.TickCount64 + Math.Max(200, totalTimeoutMs - 100);
             int attempt = 0;
 
@@ -1573,28 +1563,7 @@ internal static unsafe partial class DesktopIconPositionInterop
                 {
                     if (matched.Count > 0)
                     {
-                        var pidls = new nint[matched.Count];
-                        var points = new NativePoint[matched.Count];
-                        for (int i = 0; i < matched.Count; i++)
-                        {
-                            DesktopIconPoint pt = remaining[matched[i].Path];
-                            pidls[i] = matched[i].ChildPidl;
-                            points[i] = new NativePoint { X = pt.X, Y = pt.Y };
-                        }
-
-                        int hr;
-                        fixed (nint* pPidls = pidls)
-                        fixed (NativePoint* pPoints = points)
-                        {
-                            hr = selectAndPosition(
-                                handles.FolderView,
-                                (uint)matched.Count,
-                                pPidls,
-                                pPoints,
-                                SvsiPositionItem);
-                        }
-
-                        if (hr >= 0)
+                        if (PositionDesktopItems(handles.FolderView, matched, remaining, SvsiPositionItem))
                         {
                             for (int i = 0; i < matched.Count; i++)
                             {

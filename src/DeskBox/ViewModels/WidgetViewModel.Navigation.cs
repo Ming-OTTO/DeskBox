@@ -45,6 +45,12 @@ public partial class WidgetViewModel
         try
         {
             string rootPath = GetMappedFolderTraversalPath();
+            if (_settingsService.DesktopFiles.DirectoryRoot(Config, CurrentFolderPath) is { } memberRoot)
+            {
+                folderPath = PathsEqual(memberRoot, CurrentFolderPath) ? rootPath : Path.GetDirectoryName(CurrentFolderPath)!;
+                displayName = PathsEqual(folderPath, rootPath) ? Name : GetFolderDisplayName(folderPath);
+                return true;
+            }
             DirectoryInfo? parent = Directory.GetParent(Path.GetFullPath(CurrentFolderPath));
             if (parent is null || !FileService.IsPathUnderDirectory(parent.FullName, rootPath))
             {
@@ -116,6 +122,8 @@ public partial class WidgetViewModel
             try
             {
                 string rootPath = _mappedFolderTraversalPath ?? MappedFolderPath;
+                if (_settingsService.DesktopFiles.DirectoryRoot(Config, CurrentFolderPath) is { } memberRoot)
+                    rootPath = Path.GetDirectoryName(memberRoot)!;
                 string relative = Path.GetRelativePath(
                     rootPath,
                     CurrentFolderPath);
@@ -194,6 +202,9 @@ public partial class WidgetViewModel
 
     public Task<bool> NavigateUpAsync(Action? beforeItemsReplaced = null)
     {
+        if (CurrentFolderPath is { } current && _settingsService.DesktopFiles.DirectoryRoot(Config, current) is not null &&
+            TryGetParentNavigationFolderTarget(out var memberParent, out _))
+            return NavigateToFolderAsync(memberParent, beforeItemsReplaced: beforeItemsReplaced);
         if (!CanNavigateUp ||
             string.IsNullOrWhiteSpace(CurrentFolderPath) ||
             string.IsNullOrWhiteSpace(MappedFolderPath))
@@ -254,13 +265,15 @@ public partial class WidgetViewModel
         string mappedFolderPath = MappedFolderPath;
         string? mappedFolderTraversalPath = _mappedFolderTraversalPath;
         FolderNavigationPathResolution? resolution = await Task.Run(() =>
-            FolderNavigationPathPolicy.TryResolve(
-                folderPath,
-                mappedFolderPath,
-                mappedFolderTraversalPath,
-                out FolderNavigationPathResolution resolved)
-                ? resolved
-                : null);
+        {
+            if (FolderNavigationPathPolicy.TryResolve(folderPath, mappedFolderPath, mappedFolderTraversalPath, out var resolved))
+                return resolved;
+            // 原版的嵌入式文件夹导航也可进入格子持有的桌面目录，返回时仍回到该格子。
+            string? memberRoot = _settingsService.DesktopFiles.DirectoryRoot(Config, folderPath);
+            return memberRoot is not null && FolderNavigationPathPolicy.TryResolve(folderPath, memberRoot, null, out resolved)
+                ? resolved with { RootPath = mappedFolderTraversalPath ?? mappedFolderPath, MappedRootRequested = false }
+                : null;
+        });
         if (_isDisposed ||
             resolution is null ||
             !PathsEqual(MappedFolderPath, mappedFolderPath) ||
@@ -424,6 +437,10 @@ public partial class WidgetViewModel
         {
             return rootPath;
         }
+
+        if (!string.IsNullOrWhiteSpace(_currentFolderPath) &&
+            _settingsService.DesktopFiles.DirectoryRoot(Config, _currentFolderPath) is not null)
+            return Path.GetFullPath(_currentFolderPath);
 
         if (!string.IsNullOrWhiteSpace(_currentFolderPath) &&
             Directory.Exists(_currentFolderPath) &&

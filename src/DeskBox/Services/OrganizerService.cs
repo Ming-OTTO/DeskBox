@@ -3,7 +3,7 @@ using DeskBox.Services.DesktopOrganization;
 
 namespace DeskBox.Services;
 
-public sealed class OrganizerService
+public sealed partial class OrganizerService
 {
     private readonly SettingsService _settingsService;
     private readonly FileService _fileService;
@@ -134,7 +134,9 @@ public sealed class OrganizerService
             .ToArray();
         DropPreparation preparation = await Task.Run(
             () => PrepareDrop(
-                widget.MappedFolderPath,
+                destinationFolderPath is not null
+                    ? _settingsService.DesktopFiles.DirectoryRoot(widget, destinationFolderPath) ?? widget.MappedFolderPath
+                    : widget.MappedFolderPath,
                 destinationFolderPath,
                 sourcePathSnapshot),
             cancellationToken);
@@ -144,6 +146,17 @@ public sealed class OrganizerService
         if (normalizedSourcePaths.Count == 0)
         {
             throw new InvalidOperationException("No items were available to organize.");
+        }
+
+        // 沿用原版目标目录校验和失联提示，只替换通过校验后的桌面根目录文件传输。
+        if (normalizedSourcePaths.Any(_settingsService.DesktopFiles.IsDesktopPath) &&
+            (destinationFolderPath is null || DesktopFileMemberships.Same(rootPath, widget.MappedFolderPath) ||
+             (FileService.TryResolvePathIdentity(rootPath, out string destination) &&
+              FileService.TryResolvePathIdentity(widget.MappedFolderPath, out string mappedRoot) &&
+              DesktopFileMemberships.Same(destination, mappedRoot))))
+        {
+            return await OrganizeWithDesktopFilesAsync(widget, widgetName, normalizedSourcePaths, move, release: false,
+                useShellProgress, ownerWindowHandle, progress, cancellationToken);
         }
 
         Dictionary<string, HashSet<string>?> preExistingMergeSnapshots =
@@ -432,6 +445,9 @@ public sealed class OrganizerService
         {
             throw new FileNotFoundException("No items to restore could be found.");
         }
+        if (normalizedSourcePaths.Any(path => DesktopFileMemberships.Find(widget, path) is not null))
+            return await OrganizeWithDesktopFilesAsync(widget, widgetName, normalizedSourcePaths, move: true, release: true,
+                useShellProgress, ownerWindowHandle, null, CancellationToken.None);
 
         string desktopPath = _desktopPathProvider();
         var reservedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -634,6 +650,14 @@ public sealed class OrganizerService
         // failure must never move an already-restored item again (its undo
         // target is gone, and re-running it against whatever reappeared at
         // that path would relocate an unrelated object).
+        foreach (var item in historyEntry.Items.Where(item => !item.IsRestored && item.DesktopMembership is not null))
+        {
+            if (!_settingsService.DesktopFiles.Apply(item.SourcePath, item.DesktopMembership!, undo: true))
+                throw new InvalidOperationException("The file now belongs to another widget.");
+            await _settingsService.DesktopFiles.SaveAsync();
+            item.IsRestored = true;
+            item.RestoredPath = item.SourcePath;
+        }
         var reservedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var pending = new List<(OrganizationHistoryItem Item, FileService.FileTransferPlan Plan)>(
             historyEntry.Items.Count);

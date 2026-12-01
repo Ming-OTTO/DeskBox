@@ -374,6 +374,7 @@ public sealed partial class WidgetViewModel : ObservableObject, IDisposable
         _localizationService = localizationService ?? new LocalizationService(settingsService);
 
         Config = config;
+        _settingsService.DesktopFiles.Changed += OnDesktopMembershipChanged;
         Config.WidgetKind = WidgetKind.File;
         Config.IsDisabled = false;
         EnsureFolderBackedConfig();
@@ -427,6 +428,9 @@ public sealed partial class WidgetViewModel : ObservableObject, IDisposable
         }
 
         _isDisposed = true;
+        _settingsService.DesktopFiles.Changed -= OnDesktopMembershipChanged;
+        foreach (var watcher in _desktopMemberWatchers.Values) watcher.Dispose();
+        _desktopMemberWatchers.Clear();
         Interlocked.Exchange(
             ref _folderNavigationCancellation,
             null)?.Cancel();

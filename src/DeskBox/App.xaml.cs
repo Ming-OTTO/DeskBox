@@ -297,6 +297,7 @@ public partial class App : Application
     private FileService? _fileService;
     private OrganizerService? _organizerService;
     private ManagedStorageDesktopShortcutService? _managedStorageDesktopShortcutService;
+    private DesktopGridShortcuts? _desktopGridShortcuts;
     private IAppUpdateService? _appUpdateService;
     private bool _appUpdateCheckSubscribed;
     private QuickCaptureService? _quickCaptureService;
@@ -2020,6 +2021,8 @@ public partial class App : Application
                     () => ManagedStorageDesktopShortcutService.SyncAsync());
             }
 
+            RunOptionalStartupStep("desktop-grid-shortcuts", () =>
+                _desktopGridShortcuts = DesktopGridShortcuts.Start(SettingsService, UiDispatcherQueue));
             RunOptionalStartupStep("desktop-auto-organization-watcher", () =>
             {
                 DesktopAutoOrganizationWatcher = new DesktopAutoOrganizationWatcher(
@@ -7376,6 +7379,7 @@ public partial class App : Application
         DeskBox.Platform.UiDispatch.MarkShutdown();
         TimeSpan shutdownGrace = TimeSpan.FromSeconds(15);
         return await _shutdownSequence.RunAsync(
+            ShutdownStep.Bounded("desktop-grid-icons", () => _desktopGridShortcuts?.StopAsync() ?? Task.CompletedTask, shutdownGrace),
             ShutdownStep.Sync("backup-subscriptions", () =>
             {
                 SettingsService.SettingsChanged -= OnBackupSettingsChanged;

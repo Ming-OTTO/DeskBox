@@ -204,6 +204,10 @@ public sealed class WidgetConfig
     /// <summary>Ordered list of items displayed in this widget.</summary>
     public List<WidgetItemConfig> Items { get; set; } = [];
 
+    // 桌面原件的归属随原格子的布局保存，排序用的 Items 仍可独立重建。
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<DesktopFileMember>? DesktopFiles { get; set; }
+
     /// <summary>When each file was first added to or observed by this DeskBox widget.</summary>
     public Dictionary<string, DateTimeOffset> FileAddedAtByPath { get; set; } = [];
 

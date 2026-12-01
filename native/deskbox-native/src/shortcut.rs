@@ -3,12 +3,16 @@ use std::slice;
 use windows::{
     Win32::{
         Foundation::{HWND, RPC_E_CHANGED_MODE},
-        Storage::FileSystem::{GetShortPathNameW, WIN32_FIND_DATAW},
+        Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, GetShortPathNameW, WIN32_FIND_DATAW},
         System::Com::{
             CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-            CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ,
+            CoTaskMemFree, CoUninitialize, IPersistFile, IPersistStream, STGC_DEFAULT, STGM_CREATE,
+            STGM_READ, STGM_SHARE_EXCLUSIVE, STGM_WRITE,
         },
-        UI::Shell::{Common::ITEMIDLIST, ILFree, IShellLinkW, SHParseDisplayName, ShellLink},
+        UI::Shell::{
+            Common::ITEMIDLIST, ILFree, IShellLinkDataList, IShellLinkW, SHCreateStreamOnFileEx,
+            SHParseDisplayName, SLDF_ALLOW_LINK_TO_LINK, ShellLink,
+        },
     },
     core::{GUID, Interface, PCWSTR, PWSTR},
 };
@@ -787,6 +791,39 @@ pub(crate) unsafe fn write_shortcut(
     }
 
     result.attempted_phases |= DESKBOX_SHORTCUT_PHASE_SAVE;
+    // IPersistFile 会把指向 .lnk 的入口替换成原快捷方式的一份副本。
+    // 直接持久化 Shell 对象，保留原 .lnk 作为目标及桌面入口自己的标记。
+    if shell_namespace_target
+        && String::from_utf16_lossy(&target_path[..target_path.len() - 1])
+            .to_ascii_lowercase()
+            .ends_with(".lnk")
+    {
+        let save = (|| -> windows::core::Result<()> {
+            let data: IShellLinkDataList = shell_link.cast()?;
+            let persist: IPersistStream = shell_link.cast()?;
+            // SAFETY: COM objects and the NUL-terminated path outlive all synchronous calls.
+            unsafe {
+                data.SetFlags(data.GetFlags()? | SLDF_ALLOW_LINK_TO_LINK.0 as u32)?;
+                // Shell 不会为嵌套快捷方式提取图标。沿用原入口的图标资源，软件仍由原入口启动。
+                let _ = copy_shortcut_icon(&shell_link, PCWSTR(target_path.as_ptr()));
+                let stream = SHCreateStreamOnFileEx(
+                    PCWSTR(shortcut_path.as_ptr()),
+                    (STGM_CREATE | STGM_WRITE | STGM_SHARE_EXCLUSIVE).0,
+                    FILE_ATTRIBUTE_NORMAL.0,
+                    true,
+                    None,
+                )?;
+                persist.Save(&stream, false)?;
+                stream.Commit(STGC_DEFAULT)
+            }
+        })();
+        if let Err(error) = save {
+            result.save_hresult = error.code().0;
+            return finish_write(result, DESKBOX_NATIVE_STATUS_OPERATION_FAILED, error.code().0);
+        }
+        result.save_hresult = DESKBOX_NATIVE_S_OK;
+        return finish_write(result, DESKBOX_NATIVE_STATUS_OK, DESKBOX_NATIVE_S_OK);
+    }
     // SAFETY: The save path is NUL-terminated and alive for the call.
     let mut save_hresult = unsafe {
         (Interface::vtable(&persist_file).Save)(
@@ -818,6 +855,24 @@ pub(crate) unsafe fn write_shortcut(
     }
 
     finish_write(result, DESKBOX_NATIVE_STATUS_OK, DESKBOX_NATIVE_S_OK)
+}
+
+fn copy_shortcut_icon(link: &IShellLinkW, source: PCWSTR) -> windows::core::Result<()> {
+    // SAFETY: The caller supplies the live NUL-terminated path. Only stored Shell metadata is read.
+    unsafe {
+        let original: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        original.cast::<IPersistFile>()?.Load(source, STGM_READ)?;
+        let mut path = vec![0u16; 32_768];
+        let mut index = 0;
+        if original.GetIconLocation(&mut path, &mut index).is_err() || path[0] == 0 {
+            index = 0;
+            original.GetPath(&mut path, std::ptr::null_mut(), 0)?;
+        }
+        if path[0] != 0 {
+            link.SetIconLocation(PCWSTR(path.as_ptr()), index)?;
+        }
+        Ok(())
+    }
 }
 
 unsafe fn nul_terminated_input(value: &DeskBoxNativeUtf16StringV1) -> Result<Vec<u16>, i32> {

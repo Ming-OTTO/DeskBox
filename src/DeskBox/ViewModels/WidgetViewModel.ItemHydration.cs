@@ -153,6 +153,8 @@ public partial class WidgetViewModel
             items = result.Items;
         }
 
+        if (PathsEqual(folderPath, _mappedFolderTraversalPath ?? MappedFolderPath))
+            items = await IncludeDesktopFilesAsync(items, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (_itemMutationBatchDepth > 0)
         {

@@ -43,8 +43,10 @@ public sealed class DesktopOrganizationCoordinator
         bool includeSlowItems = false,
         CancellationToken cancellationToken = default)
     {
+        var groupedPaths = _settingsService.Settings.Widgets.SelectMany(widget => widget.DesktopFiles ?? [])
+            .Select(member => member.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         DesktopOrganizationScanResult scan =
-            await _scanner.ScanAsync(includeSlowItems, cancellationToken);
+            await _scanner.ScanAsync(includeSlowItems, cancellationToken, groupedPaths);
         string root = SettingsService.NormalizeManagedStorageRootPath(
             _settingsService.Settings.DefaultManagedStorageRootPath);
         DesktopOrganizationPlan plan = _planner.CreatePlan(

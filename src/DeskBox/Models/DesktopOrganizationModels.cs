@@ -272,6 +272,9 @@ public sealed class DesktopOrganizationDestinationIdentity
 
 public sealed class DesktopOrganizationRecoveryItem
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DesktopMembershipChange? DesktopMembership { get; set; }
+
     public string? RestorePath { get; set; }
 
     public DesktopOrganizationSourceScope SourceScope { get; set; }

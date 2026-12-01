@@ -52,7 +52,8 @@ public sealed partial class DesktopOrganizationTransaction
             if (HasPendingRecovery)
                 throw new DesktopOrganizationPendingRecoveryException();
             ValidatePlan(plan);
-            ValidateAvailableSpace(plan);
+            if (plan.Targets.SelectMany(target => target.Items).Any(item => !_settingsService.DesktopFiles.IsDesktopPath(item.SourcePath)))
+                ValidateAvailableSpace(plan);
 
             var settings = _settingsService.Settings;
             var historyEntries = _settingsService.OrganizationHistory.Entries;
@@ -96,10 +97,17 @@ public sealed partial class DesktopOrganizationTransaction
                     }
                 }
 
+                // 已知桌面上的项目只登记归属。旧的物理事务及其恢复凭据继续使用原流程。
+                foreach (var item in journal.Items.Where(item => _settingsService.DesktopFiles.IsDesktopPath(item.SourcePath)).ToList())
+                {
+                    item.DesktopMembership = _settingsService.DesktopFiles.Plan(item.SourcePath, item.TargetWidgetId);
+                    item.DestinationPath = item.SourcePath;
+                    if (item.DesktopMembership is null) journal.Items.Remove(item);
+                }
                 ReserveDestinations(journal);
-                desktopIconCapture = DesktopIconPositions is not null && journal.Items.Count > 0
+                desktopIconCapture = DesktopIconPositions is not null && journal.Items.Any(item => item.DesktopMembership is null)
                     ? await DesktopIconPositions.CaptureBeforeMoveFromDesktopAsync(
-                        journal.Items
+                        journal.Items.Where(item => item.DesktopMembership is null)
                             .Select(item => new FileService.FileTransferPlan(item.SourcePath, item.DestinationPath))
                             .ToList(),
                         cancellationToken)
@@ -165,6 +173,14 @@ public sealed partial class DesktopOrganizationTransaction
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             RevalidateSource(snapshotsByPath[item.SourcePath]);
+                            if (item.DesktopMembership is { } membership)
+                            {
+                                if (!_settingsService.DesktopFiles.Apply(item.SourcePath, membership))
+                                    throw new IOException("Desktop membership changed during organization.");
+                                item.Completed = true;
+                                if (!isPublicBatch) ReportPersonalItemProgress(item);
+                                continue;
+                            }
                             ready.Add(item);
                         }
                         catch (Exception ex)
@@ -222,7 +238,7 @@ public sealed partial class DesktopOrganizationTransaction
                 if (DesktopIconPositions is not null)
                 {
                     List<FileService.FileTransferResult> movedForPositions = journal.Items
-                        .Where(static item => item.Completed)
+                        .Where(static item => item.Completed && item.DesktopMembership is null)
                         .Select(static item => new FileService.FileTransferResult(
                             item.SourcePath,
                             item.DestinationPath))
@@ -320,7 +336,9 @@ public sealed partial class DesktopOrganizationTransaction
                     await _settingsService.SaveAsync(notifySubscribers: false);
                 }
 
-                RemoveEmptyCreatedDirectories(createdDirectories);
+                // 桌面原件不占用存储目录，但保留成功格子的目录供原版监视和后续导入。
+                RemoveEmptyCreatedDirectories(createdDirectories.Except(
+                    committedPlan.Targets.Select(target => target.TargetDirectoryPath), StringComparer.OrdinalIgnoreCase));
 
                 return new DesktopOrganizationExecutionResult
                 {
@@ -344,7 +362,7 @@ public sealed partial class DesktopOrganizationTransaction
                 if (DesktopIconPositions is not null && !desktopIconCapture.IsEmpty)
                 {
                     List<FileService.FileTransferResult> partialMovedForPositions = journal.Items
-                        .Where(static item => item.Completed)
+                        .Where(static item => item.Completed && item.DesktopMembership is null)
                         .Select(static item => new FileService.FileTransferResult(
                             item.SourcePath,
                             item.DestinationPath))
@@ -357,6 +375,8 @@ public sealed partial class DesktopOrganizationTransaction
                     }
                 }
 
+                foreach (var item in journal.Items.Where(item => item.Completed && item.DesktopMembership is not null))
+                    _settingsService.DesktopFiles.Apply(item.SourcePath, item.DesktopMembership!, undo: true);
                 settings.Widgets = originalWidgets;
                 settings.DesktopOrganizationRules = originalRules;
                 _settingsService.OrganizationHistory.Entries = originalHistory;
@@ -645,6 +665,7 @@ public sealed partial class DesktopOrganizationTransaction
         var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (DesktopOrganizationRecoveryItem item in journal.Items)
         {
+            if (item.DesktopMembership is not null) continue;
             item.DestinationPath = FileService.GetAvailablePath(item.DestinationPath, reserved);
         }
     }
@@ -705,6 +726,7 @@ public sealed partial class DesktopOrganizationTransaction
                 .Select(item => new OrganizationHistoryItem
             {
                 Name = Path.GetFileName(item.DestinationPath),
+                DesktopMembership = item.DesktopMembership,
                 SourcePath = item.SourcePath,
                 DestinationPath = item.DestinationPath,
                 TargetWidgetId = item.TargetWidgetId,
@@ -836,11 +858,11 @@ public sealed partial class DesktopOrganizationTransaction
     {
         (string SourcePath, string DestinationPath)[] movedPairs = isRestore
             ? journal.Items
-                .Where(item => item.Completed && !string.IsNullOrWhiteSpace(item.RestorePath))
+                .Where(item => item.Completed && item.DesktopMembership is null && !string.IsNullOrWhiteSpace(item.RestorePath))
                 .Select(item => (item.DestinationPath, item.RestorePath!))
                 .ToArray()
             : journal.Items
-                .Where(item => item.Completed)
+                .Where(item => item.Completed && item.DesktopMembership is null)
                 .Select(item => (item.SourcePath, item.DestinationPath))
                 .ToArray();
         if (movedPairs.Length == 0)
@@ -851,7 +873,7 @@ public sealed partial class DesktopOrganizationTransaction
         List<DesktopOrganizationRecoveryItem> shortcutCandidates = journal.Items
             .Where(candidate =>
             {
-                if (!candidate.Completed)
+                if (!candidate.Completed || candidate.DesktopMembership is not null)
                 {
                     return false;
                 }

@@ -815,6 +815,13 @@ public sealed class DesktopAutoOrganizationWatcher : IDisposable
                     return;
                 }
 
+                // 等待文件写完期间，用户可能已经手动把它放进了另一个格子。
+                if (_settingsService.DesktopFiles.IsGrouped(workItem.Path))
+                {
+                    _baseline.Add(workItem.Path);
+                    _states.MarkTerminal(workItem, DesktopAutoOrganizationItemState.Completed);
+                    return;
+                }
                 OrganizerOperationResult operation = await _organizerService.OrganizeDropAsync(
                     target,
                     target.Name,
@@ -829,7 +836,9 @@ public sealed class DesktopAutoOrganizationWatcher : IDisposable
                 _states.MarkTerminal(
                     workItem,
                     DesktopAutoOrganizationItemState.Completed);
-                RemoveFromBaseline(workItem.Path);
+                // 原件仍在桌面：原地编辑或手动移出格子不应触发第二次自动归类。
+                if (_settingsService.DesktopFiles.IsDesktopPath(workItem.Path)) _baseline.Add(workItem.Path);
+                else RemoveFromBaseline(workItem.Path);
 
                 try
                 {

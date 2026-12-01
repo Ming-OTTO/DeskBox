@@ -28,7 +28,8 @@ public sealed partial class DesktopOrganizationTransaction
                 {
                     SourcePath = item.SourcePath,
                     DestinationPath = item.DestinationPath,
-                    RestorePath = FileService.GetAvailablePath(item.SourcePath, reserved),
+                    RestorePath = item.DesktopMembership is null ? FileService.GetAvailablePath(item.SourcePath, reserved) : item.SourcePath,
+                    DesktopMembership = item.DesktopMembership,
                     TargetWidgetId = item.TargetWidgetId,
                     SourceScope = item.SourceScope,
                     Size = item.Size,
@@ -154,6 +155,12 @@ public sealed partial class DesktopOrganizationTransaction
             var candidates = new List<DesktopOrganizationRecoveryItem>();
             foreach (var item in journal.Items)
             {
+                if (item.DesktopMembership is { } change)
+                {
+                    // 未提交的归属只按 token 回退，之后的手动重新分组优先。
+                    _settingsService.DesktopFiles.Apply(item.SourcePath, change, undo: true);
+                    continue;
+                }
                 if (item.ShortcutRebaseInProgress)
                 {
                     Platform.ShellLinkVtableInterop.CleanupStagedShortcutTempFiles(item.DestinationPath);
@@ -165,6 +172,9 @@ public sealed partial class DesktopOrganizationTransaction
                 item.RestorePath ??= FileService.GetAvailablePath(item.SourcePath, reserved);
                 candidates.Add(item);
             }
+            // 归属回退落盘后才能移除对应日志，否则再次中断会丢失回退凭据。
+            if (journal.Items.Any(item => item.DesktopMembership is not null))
+                await _settingsService.DesktopFiles.SaveAsync();
             journal.Items = candidates;
             // Completion below refers to restoration; the original move receipt
             // is no longer needed once a durable restore destination is assigned.
@@ -371,6 +381,7 @@ public sealed partial class DesktopOrganizationTransaction
         // other files since the interrupted operation.
         createdIds.ExceptWith(history?.Targets.Select(target => target.WidgetId) ?? []);
         var removable = _settingsService.Settings.Widgets.Where(widget => createdIds.Contains(widget.Id) &&
+            widget.DesktopFiles is not { Count: > 0 } &&
             !string.IsNullOrWhiteSpace(widget.MappedFolderPath) && IsEmptyDirectory(widget.MappedFolderPath)).ToList();
         foreach (var widget in removable)
         {
@@ -382,7 +393,17 @@ public sealed partial class DesktopOrganizationTransaction
 
     private async Task RestoreItemsAsync(DesktopOrganizationRecoveryJournal journal, IntPtr ownerWindowHandle)
     {
-        var ready = journal.Items.Where(item => !item.Completed && MatchesSnapshot(item.DestinationPath, item)).ToList();
+        foreach (var item in journal.Items.Where(item => !item.Completed && item.DesktopMembership is not null))
+        {
+            item.Completed = _settingsService.DesktopFiles.Apply(item.SourcePath, item.DesktopMembership!, undo: true);
+            item.RestorePath = item.SourcePath;
+        }
+        if (journal.Items.Any(item => item.DesktopMembership is not null))
+        {
+            await _settingsService.DesktopFiles.SaveAsync();
+            await _recoveryStore.SaveAsync(journal);
+        }
+        var ready = journal.Items.Where(item => item.DesktopMembership is null && !item.Completed && MatchesSnapshot(item.DestinationPath, item)).ToList();
         var batches = ready.Where(item => item.SourceScope == DesktopOrganizationSourceScope.Personal)
             .Select(item => new List<DesktopOrganizationRecoveryItem> { item }).ToList();
         var publicItems = ready.Where(item => item.SourceScope == DesktopOrganizationSourceScope.Public).ToList();
@@ -444,6 +465,7 @@ public sealed partial class DesktopOrganizationTransaction
         history.UndoStarted = true;
         foreach (var receipt in journal.Items)
         {
+            if (receipt.DesktopMembership is not null && !receipt.Completed) continue;
             if (!receipt.Completed && (EntryExists(receipt.DestinationPath) || receipt.RestorePath is null ||
                 !MatchesSnapshot(receipt.RestorePath, receipt))) continue;
             var item = history.Items.FirstOrDefault(candidate => string.Equals(candidate.DestinationPath,

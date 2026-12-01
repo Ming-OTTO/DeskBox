@@ -43,9 +43,10 @@ public sealed class DesktopOrganizationScanner
 
     public Task<DesktopOrganizationScanResult> ScanAsync(
         bool includeSlowItems = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlySet<string>? groupedPaths = null)
     {
-        return Task.Run(() => Scan(includeSlowItems, cancellationToken), cancellationToken);
+        return Task.Run(() => Scan(includeSlowItems, cancellationToken, groupedPaths), cancellationToken);
     }
 
     internal DesktopOrganizationFileSnapshot CreateAutoOrganizationSnapshot(string path) =>
@@ -54,7 +55,7 @@ public sealed class DesktopOrganizationScanner
             NormalizeOptionalPath(_publicDesktopPathProvider()),
             includeSlowItems: false);
 
-    private DesktopOrganizationScanResult Scan(bool includeSlowItems, CancellationToken cancellationToken)
+    private DesktopOrganizationScanResult Scan(bool includeSlowItems, CancellationToken cancellationToken, IReadOnlySet<string>? groupedPaths)
     {
         string desktopPath = Path.GetFullPath(_desktopPathProvider());
         string publicDesktopPath = NormalizeOptionalPath(_publicDesktopPathProvider());
@@ -94,7 +95,8 @@ public sealed class DesktopOrganizationScanner
             foreach (string path in Directory.EnumerateFileSystemEntries(root, "*", SearchOption.TopDirectoryOnly))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (string.Equals(Path.GetFileName(path), "desktop.ini", StringComparison.OrdinalIgnoreCase))
+                if (groupedPaths?.Contains(path) == true ||
+                    string.Equals(Path.GetFileName(path), "desktop.ini", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -158,7 +160,8 @@ public sealed class DesktopOrganizationScanner
             isDirectory = (attributes & FileAttributes.Directory) != 0;
             bool isHiddenOrSystem = (attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0 ||
                                     name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) ||
-                                    (!isDirectory && ManagedStorageDesktopShortcutService.IsManagedStorageShortcutFile(fullPath));
+                                    (!isDirectory && (ManagedStorageDesktopShortcutService.IsManagedStorageShortcutFile(fullPath) ||
+                                        DesktopGridShortcuts.IsPublishedEntry(fullPath)));
             bool isTemporary = (attributes & FileAttributes.Temporary) != 0 ||
                                HasTemporarySuffix(name);
 

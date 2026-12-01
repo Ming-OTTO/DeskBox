@@ -319,9 +319,9 @@ public partial class WidgetViewModel
             foreach (string rawDestinationPath in materialized.Select(
                          result => result.DestinationPath))
             {
-                string? destinationPath = ResolveDirectChildDestinationPath(
-                    rawDestinationPath,
-                    destinationFolderPath);
+                string? destinationPath = IsAtMappedRoot && DesktopFileMemberships.Find(Config, rawDestinationPath) is not null
+                    ? rawDestinationPath
+                    : ResolveDirectChildDestinationPath(rawDestinationPath, destinationFolderPath);
                 if (string.IsNullOrWhiteSpace(destinationPath) ||
                     !seenTopLevelDestinations.Add(destinationPath))
                 {
@@ -889,6 +889,7 @@ public partial class WidgetViewModel
             }
 
             await _fileService.RenameEntryAsync(sourcePath, destinationPath);
+            await _settingsService.DesktopFiles.RenameAsync(Config, sourcePath, destinationPath);
             TransferFileAddedAt(sourcePath, destinationPath);
             var refreshedItem = await _fileService.CreateWidgetItemAsync(
                 destinationPath,

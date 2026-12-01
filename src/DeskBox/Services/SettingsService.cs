@@ -790,8 +790,10 @@ settings.FocusClickedWidgetOnRaise = false;
         _persistenceSink = persistenceSink ?? new LocalPersistenceSink();
     }
 
-    internal SettingsService(string dataDir, ISettingsPersistenceSink? persistenceSink = null)
+    internal SettingsService(string dataDir, ISettingsPersistenceSink? persistenceSink = null,
+        (string UserDesktop, string PublicDesktop)? desktopFolders = null)
     {
+        if (desktopFolders is { } folders) _desktopFiles = new(this, folders);
         _settingsPath = InitializeSettingsPath(dataDir);
         OrganizationHistory = new DesktopOrganizationHistoryStore(
             Path.Combine(dataDir, "desktop-organization-history.json"));
@@ -801,6 +803,9 @@ settings.FocusClickedWidgetOnRaise = false;
     }
 
     private readonly ISettingsPersistenceSink _persistenceSink;
+    private DesktopFileMemberships? _desktopFiles;
+    internal DesktopFileMemberships DesktopFiles => LazyInitializer.EnsureInitialized(
+        ref _desktopFiles, () => new DesktopFileMemberships(this, FileService.GetDesktopPaths()));
 
     // Process-local commit sequence handed to the persistence sink; the
     // latest outbound id doubles as the echo-suppression token for reload

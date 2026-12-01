@@ -49,14 +49,15 @@ public sealed class DesktopAutoOrganizationWatcherTargetTests : IDisposable
         await Task.Delay(500);
         harness.Clock.Advance(TimeSpan.FromSeconds(30));
 
-        await WaitUntilAsync(() => !File.Exists(secondFile));
-        Assert.True(File.Exists(Path.Combine(targetStorage, "second.txt")));
+        await WaitUntilAsync(() => DesktopFileMemberships.Find(harness.Widget, secondFile) is not null);
+        Assert.True(File.Exists(secondFile));
 
         // The deferred item from the outage is due after the retry interval
         // and organizes itself, still without a second notice.
         harness.Clock.Advance(TimeSpan.FromMinutes(3));
-        await WaitUntilAsync(() => !File.Exists(firstFile));
-        Assert.True(File.Exists(Path.Combine(targetStorage, "first.txt")));
+        await WaitUntilAsync(() => DesktopFileMemberships.Find(harness.Widget, firstFile) is not null);
+        Assert.True(File.Exists(firstFile));
+        Assert.Empty(Directory.GetFileSystemEntries(targetStorage));
         // One unavailability episode must produce exactly one notice.
         Assert.Single(harness.Reports);
     }
@@ -98,6 +99,7 @@ public sealed class DesktopAutoOrganizationWatcherTargetTests : IDisposable
     {
         public string DesktopPath { get; }
         public string TargetStoragePath { get; }
+        public WidgetConfig Widget { get; }
         public ManualClock Clock { get; }
         public ConcurrentQueue<TimeSpan> RequestedDelays { get; }
         public ConcurrentQueue<DesktopOrganizationTargetUnavailableSummary> Reports { get; }
@@ -107,6 +109,7 @@ public sealed class DesktopAutoOrganizationWatcherTargetTests : IDisposable
         private TargetHarness(
             string desktopPath,
             string targetStoragePath,
+            WidgetConfig widget,
             DesktopAutoOrganizationWatcher watcher,
             ManualClock clock,
             ConcurrentQueue<TimeSpan> requestedDelays,
@@ -114,6 +117,7 @@ public sealed class DesktopAutoOrganizationWatcherTargetTests : IDisposable
         {
             DesktopPath = desktopPath;
             TargetStoragePath = targetStoragePath;
+            Widget = widget;
             _watcher = watcher;
             Clock = clock;
             RequestedDelays = requestedDelays;
@@ -126,7 +130,7 @@ public sealed class DesktopAutoOrganizationWatcherTargetTests : IDisposable
                 Path.Combine(root, "desktop")).FullName;
             string targetStorage = Directory.CreateDirectory(
                 Path.Combine(root, "docs-widget")).FullName;
-            var settingsService = new SettingsService(Path.Combine(root, "settings"));
+            var settingsService = new SettingsService(Path.Combine(root, "settings"), desktopFolders: (desktopPath, string.Empty));
             settingsService.Settings.DesktopAutoOrganizationEnabled = true;
             settingsService.Settings.DesktopOrganization.DesktopAutoOrganizationDelaySeconds = 10;
             var widget = new WidgetConfig
@@ -180,6 +184,7 @@ public sealed class DesktopAutoOrganizationWatcherTargetTests : IDisposable
             return new TargetHarness(
                 desktopPath,
                 targetStorage,
+                widget,
                 watcher,
                 clock,
                 requestedDelays,

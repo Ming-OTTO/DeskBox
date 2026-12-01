@@ -152,6 +152,9 @@ public sealed class OrganizationHistoryEntry
 
 public sealed class OrganizationHistoryItem
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DesktopMembershipChange? DesktopMembership { get; set; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public DesktopOrganizationSourceScope SourceScope { get; set; }
 
